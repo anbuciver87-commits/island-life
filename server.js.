@@ -1,0 +1,4 @@
+{
+  "name": "island-life",
+  "scripts": { "start": "node server.js" }
+}
