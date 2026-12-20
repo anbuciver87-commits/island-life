@@ -1,0 +1,184 @@
+<!doctype html>
+<title>Island Life</title>
+<meta name="claude:search" content="A 2D life simulation game. Walk around a town, build rooms in your house, eat at the shop, buy a car, and swim or play on the beach. Opens with a Vishwajith Kanna presents intro.">
+<style>
+:root{--sand:#e8d4a2;--grass:#8fc17a;--sea:#4aa8d8;--ink:#1d2b36;--panel:#fffdf7;--accent:#e4572e;--line:#d8cbb0}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--panel:#20303b;--ink:#f1efe8;--line:#3a4d59;color-scheme:dark}}
+:root[data-theme="dark"]{--panel:#20303b;--ink:#f1efe8;--line:#3a4d59;color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;font:14px/1.4 system-ui,sans-serif;background:var(--grass);color:var(--ink)}
+canvas{display:block;position:fixed;top:0;left:0;width:100%;height:100%}
+#hud{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;gap:12px;flex-wrap:wrap;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+#hud b{min-width:3.5em;display:inline-block}
+#menu{position:fixed;left:12px;right:12px;bottom:130px;z-index:5;max-width:360px;margin:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:none;box-shadow:0 4px 18px #0003}
+#menu h3{margin:0 0 6px;font-size:16px}
+#menu button,#pad button{font:inherit;margin:4px 4px 0 0;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+#menu button:disabled{opacity:.45;cursor:default}
+#menu button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+#pad{position:fixed;left:12px;bottom:12px;z-index:5;display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px);gap:4px}
+#pad button{font-size:20px;padding:0;background:var(--panel)}
+#pad .empty{visibility:hidden}
+#hint{position:fixed;right:12px;bottom:12px;z-index:5;background:var(--panel);padding:8px 10px;border-radius:8px;border:1px solid var(--line);max-width:45%;font-size:13px}
+#intro{position:fixed;inset:0;z-index:20;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif;text-align:center;padding:16px;transition:opacity .8s}
+#intro.hide{opacity:0;pointer-events:none}
+#intro .l1{font-size:18px;letter-spacing:.2em;text-transform:uppercase;opacity:0;animation:fin 1s .5s forwards,fout 1s 3s forwards}
+#intro #title{font-size:48px;font-weight:700;margin:0;opacity:0;animation:fin 1s 3.8s forwards}
+#intro #start{margin-top:24px;opacity:0;animation:fin 1s 5s forwards;padding:12px 28px;font:inherit;font-size:18px;border-radius:999px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+@keyframes fin{to{opacity:1}}
+@keyframes fout{to{opacity:0}}
+@media (prefers-reduced-motion:reduce){#intro .l1,#intro #title,#intro #start{animation-duration:.01s;animation-delay:0s}}
+</style>
+<div id="intro">
+  <div class="l1">Vishwajith Kanna presents</div>
+  <h1 id="title">Island Life</h1>
+  <button id="start">Play</button>
+</div>
+<div id="hud"></div>
+<canvas id="c"></canvas>
+<div id="menu"></div>
+<div id="pad">
+  <span class="empty"></span><button data-k="ArrowUp">▲</button><span class="empty"></span>
+  <button data-k="ArrowLeft">◀</button><span class="empty"></span><button data-k="ArrowRight">▶</button>
+  <span class="empty"></span><button data-k="ArrowDown">▼</button><span class="empty"></span>
+</div>
+<div id="hint">Arrow keys or the buttons move you. Walk into a building or the beach to use it.</div>
+<script>
+(function(){
+const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+const menuEl=document.getElementById('menu'), hud=document.getElementById('hud');
+const W=1400, H=1000; // world size in px
+const S={money:500,hunger:80,energy:80,fun:60,house:{rooms:[]},car:null,plot:false,t:0,
+  px:700,py:560,swimming:false,msg:'Welcome to Island Life!'};
+const keys={};
+const zones={
+  house:{x:120,y:120,w:300,h:240,label:'Your house'},
+  shop:{x:560,y:140,w:260,h:200,label:'Grocery shop'},
+  dealer:{x:960,y:140,w:300,h:220,label:'Car dealer'},
+  beach:{x:0,y:700,w:W,h:300,label:'Beach & sea'}
+};
+const ROOMS=[{id:'bedroom',name:'Bedroom',cost:300,fun:10,color:'#ffe9a8',slot:[0,0]},
+  {id:'kitchen',name:'Kitchen',cost:400,fun:5,color:'#cfe8c8',slot:[1,0]},
+  {id:'living',name:'Living room',cost:500,fun:25,color:'#f7c6c0',slot:[0,1]}];
+const FOODS=[{name:'Bread',cost:10,hunger:20},{name:'Pizza',cost:30,hunger:45},{name:'Feast',cost:80,hunger:100}];
+const CARS=[{name:'Scooter',cost:200,speed:1.4,color:'#f2c94c'},{name:'Hatchback',cost:2000,speed:1.8,color:'#2f80ed'},{name:'Sports car',cost:9000,speed:2.6,color:'#e4572e'}];
+
+function say(m){S.msg=m;}
+function inZone(z){return S.px>z.x&&S.px<z.x+z.w&&S.py>z.y&&S.py<z.y+z.h;}
+function speed(){return 3.2*(S.car?CARS[S.car.i].speed:1)*(S.swimming?0.4:1);}
+
+// ---------- drawing
+function draw(){
+  const sc=Math.min(cv.width/W,(cv.height-60)/H), ox=(cv.width-W*sc)/2, oy=60+((cv.height-60)-H*sc)/2;
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.setTransform(sc,0,0,sc,ox,oy);
+  ctx.fillStyle='#8fc17a';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#e8d4a2';ctx.fillRect(0,700,W,300);
+  ctx.fillStyle='#4aa8d8';ctx.fillRect(0,880,W,120);
+  ctx.strokeStyle='#ffffff88';ctx.lineWidth=3;
+  for(let i=0;i<8;i++){const y=900+i*12+Math.sin(S.t/20+i)*3;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  ctx.fillStyle='#9a9385';ctx.fillRect(0,640,W,40);
+  drawHouse();
+  drawBuilding(zones.shop,'#f2b5a0','SHOP');
+  drawBuilding(zones.dealer,'#b7d3ea','CARS');
+  if(S.car){ctx.fillStyle=CARS[S.car.i].color;ctx.fillRect(420,300,60,30);ctx.fillStyle='#1d2b36';ctx.fillRect(430,330,12,12);ctx.fillRect(460,330,12,12);}
+  ctx.fillStyle='#d9b779';ctx.fillRect(1100,760,60,40);ctx.fillRect(1120,740,20,20);
+  // player
+  ctx.fillStyle='#1d2b36';ctx.beginPath();ctx.arc(S.px,S.py,14,0,7);ctx.fill();
+  ctx.fillStyle='#e4572e';ctx.fillRect(S.px-10,S.py-6,20,14);
+  if(S.swimming){ctx.strokeStyle='#fff';ctx.beginPath();ctx.arc(S.px,S.py,22+Math.sin(S.t/6)*3,0,7);ctx.stroke();}
+  ctx.setTransform(1,0,0,1,0,0);
+}
+function drawBuilding(z,col,tag){
+  ctx.fillStyle=col;ctx.fillRect(z.x,z.y,z.w,z.h);
+  ctx.fillStyle='#1d2b36';ctx.font='bold 22px system-ui';ctx.fillText(tag,z.x+14,z.y+30);
+  ctx.fillStyle='#6b4f2a';ctx.fillRect(z.x+z.w/2-16,z.y+z.h-40,32,40);
+}
+function drawHouse(){
+  const z=zones.house;
+  if(!S.plot){ctx.strokeStyle='#1d2b36';ctx.setLineDash([8,6]);ctx.strokeRect(z.x,z.y,z.w,z.h);ctx.setLineDash([]);
+    ctx.fillStyle='#1d2b36';ctx.font='18px system-ui';ctx.fillText('Empty plot',z.x+16,z.y+30);return;}
+  ctx.fillStyle='#f7efe0';ctx.fillRect(z.x,z.y,z.w,z.h);
+  ctx.strokeStyle='#1d2b36';ctx.lineWidth=3;ctx.strokeRect(z.x,z.y,z.w,z.h);
+  S.house.rooms.forEach(r=>{
+    const [cx,cy]=r.slot;
+    const rx=z.x+cx*150+8, ry=z.y+cy*120+8;
+    ctx.fillStyle=r.color;ctx.fillRect(rx,ry,140,110);ctx.strokeRect(rx,ry,140,110);
+    ctx.fillStyle='#1d2b36';ctx.font='14px system-ui';ctx.fillText(r.name,rx+8,ry+20);
+  });
+  ctx.fillStyle='#1d2b36';ctx.font='bold 16px system-ui';ctx.fillText('Your house',z.x+10,z.y+z.h+18);
+}
+
+// ---------- logic
+const hudEl=hud;
+function tick(){
+  S.t++;
+  let dx=0,dy=0;
+  if(keys.ArrowLeft)dx-=1; if(keys.ArrowRight)dx+=1; if(keys.ArrowUp)dy-=1; if(keys.ArrowDown)dy+=1;
+  if(dx||dy){const l=Math.hypot(dx,dy);const s=speed();
+    S.px=Math.max(14,Math.min(W-14,S.px+dx/l*s)); S.py=Math.max(14,Math.min(H-14,S.py+dy/l*s));}
+  if(S.swimming&&!inZone(zones.beach))S.swimming=false;
+  if(S.swimming){S.energy-=0.01;S.fun+=0.02;}
+  if(S.t%600===0){S.hunger=Math.max(0,S.hunger-2);S.energy=Math.max(0,S.energy-1);S.fun=Math.max(0,S.fun-1);}
+  let near=null;
+  for(const k in zones){if(k==='house'&&!S.plot)continue;if(inZone(zones[k])){near=k;break;}}
+  if(near!==menuOpen){menuOpen=near;renderMenu(near);}
+  if((S.hunger<=0||S.energy<=0)&&S.t%300===0)say('You are exhausted! Eat and rest.');
+  if(S.t%30===0)renderHud();
+}
+let menuOpen=null;
+function renderHud(){
+  hudEl.innerHTML=`<span>💰 <b>$${Math.floor(S.money)}</b></span><span>Hunger <b>${Math.floor(S.hunger)}</b></span><span>Energy <b>${Math.floor(S.energy)}</b></span><span>Fun <b>${Math.floor(S.fun)}</b></span><span>Car <b>${S.car?CARS[S.car.i].name:'none'}</b></span><span style="flex-basis:100%;opacity:.8">${S.msg}</span>`;
+}
+function btn(label,disabled,primary){return `<button class="${primary?'primary':''}" ${disabled?'disabled':''} data-act="${label}">${label}</button>`;}
+function renderMenu(near){
+  if(!near){menuEl.style.display='none';menuEl.innerHTML='';return;}
+  let html='';const title=zones[near].label;
+  if(near==='house'){
+    const left=ROOMS.filter(r=>!S.house.rooms.some(x=>x.id===r.id));
+    html=left.length?`<p>Build a room:</p>`+left.map(r=>btn(`Build ${r.name} $${r.cost}`,S.money<r.cost,false)).join(''):'<p>All rooms built.</p>';
+    html+=`<p>Rest in bed: energy +30</p>`+btn('Sleep',false,false);
+  }else if(near==='shop'){
+    html=FOODS.map(f=>btn(`Buy & eat ${f.name} $${f.cost}`,S.money<f.cost,false)).join('');
+  }else if(near==='dealer'){
+    html=CARS.map((c,i)=>btn(`Buy ${c.name} $${c.cost}`,S.money<c.cost||(S.car&&S.car.i>=i),false)).join('');
+  }else if(near==='beach'){
+    html=btn(S.swimming?'Stop swimming':'Go swimming',false,true)+btn('Build a sandcastle +fun',S.energy<10,false);
+  }
+  menuEl.innerHTML=`<h3>${title}</h3>${html}`;
+  menuEl.style.display='block';
+}
+function plot(){return zones.house;}
+function act(label){
+  if(label.startsWith('Buy plot')){S.money-=800;S.plot=true;say('You bought the plot.');}
+  else if(label.startsWith('Build ')){const r=ROOMS.find(r=>label.includes(r.name));S.money-=r.cost;S.house.rooms.push(r);S.fun+=r.fun;say(r.name+' built!');}
+  else if(label==='Sleep'){S.energy=Math.min(100,S.energy+30);S.t+=60;say('You slept well.');}
+  else if(label.startsWith('Buy & eat')){const f=FOODS.find(f=>label.includes(f.name));S.money-=f.cost;S.hunger=Math.min(100,S.hunger+f.hunger);say('Yum, '+f.name+'.');}
+  else if(label.startsWith('Buy ')){const i=CARS.findIndex(c=>label.includes(c.name));S.money-=CARS[i].cost;S.car={i};say('New car: '+CARS[i].name);}
+  else if(label==='Go swimming'){S.swimming=true;say('Splash!');}
+  else if(label==='Stop swimming'){S.swimming=false;say('Back on the sand.');}
+  else if(label.startsWith('Build a sandcastle')){S.energy-=10;S.fun+=15;say('You built a sandcastle!');}
+  renderHud();renderMenu(menuOpen);
+}
+menuEl.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(b&&!b.disabled)act(b.dataset.act);});
+setInterval(()=>{if(S.plot)S.money+=5;},3000);
+
+// ---------- input
+window.addEventListener('keydown',e=>{if(e.key.startsWith('Arrow')){keys[e.key]=true;e.preventDefault();}});
+window.addEventListener('keyup',e=>{keys[e.key]=false;});
+document.querySelectorAll('#pad button').forEach(b=>{
+  const k=b.dataset.k;
+  b.addEventListener('pointerdown',()=>keys[k]=true);
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));
+});
+function resize(){cv.width=innerWidth*devicePixelRatio;cv.height=innerHeight*devicePixelRatio;}
+window.addEventListener('resize',resize);
+resize();
+
+// ---------- intro, then start
+document.getElementById('start').addEventListener('click',()=>{document.getElementById('intro').classList.add('hide');});
+
+renderHud();
+function loop(){tick();draw();requestAnimationFrame(loop);}
+loop();
+})();
+</script>
