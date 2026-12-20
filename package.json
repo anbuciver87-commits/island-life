@@ -1,0 +1,13 @@
+{
+  "name": "island-life",
+  "version": "1.0.0",
+  "description": "Island Life, a 2D life simulation game",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}
